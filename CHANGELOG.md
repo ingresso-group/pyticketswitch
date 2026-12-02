@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Client methods for the F13 calls that had none:
+  - `list_countries()` wraps `countries.v1` and returns `Country` objects.
+  - `list_cities()` wraps `cities.v1` and returns the new `City` objects.
+  - `list_sources()` wraps `sources.v1` and returns the new `Source` objects.
+  - `get_times()` wraps `times.v1` and returns the new `PerformanceTime`
+    objects.
+  - `get_layout()` wraps `layout.v1` and returns the seating layout as a
+    `dict`.
+  - `check_email_address()` wraps `email_check.v1`.
+  - `get_offline_availability()` and `get_offline_discounts()` wrap
+    `offline_availability.v1` and `offline_discounts.v1`. They take the same
+    arguments and return the same objects as `get_availability()` and
+    `get_discounts()`.
+  - `list_cancelled_items()` wraps `cancelled_items.v1` and returns the new
+    `CancelledItem` objects, plus `Status` objects with `add_full_status`.
+  - `lookup_agent_reference()` wraps `lookup_agent_ref.v1` and returns the
+    new `AgentReferenceTransaction` objects.
+- Keyword arguments for parameters the API reads that could previously only
+  be passed as raw extra arguments. They send nothing unless given:
+  - `promo_code` on `get_availability()`, `get_discounts()`, `get_trolley()`,
+    `make_reservation()`, `get_upsells()` and `get_addons()`.
+  - `departure_date` and `duration` on the availability, discounts, trolley,
+    reservation, upsell, add-on, month, time and performance calls, and
+    `departure_date` on `get_send_methods()`.
+  - `number_of_seats`, `using_seat_selection`, `add_unavailable_performances`
+    and `perf_sort_order` on `get_months()` and `list_performances()`, and
+    `number_of_seats` on `get_discounts()`.
+  - `add_layout_flags` on `list_events()`, `get_events()`,
+    `list_performances()`, `get_upsells()` and `get_addons()`.
+  - `add_dead_events` and `add_user_suffixes` on `list_events()`, and
+    `exclude_dead_events` on `get_events()`.
+  - `privacy_policy_version` and `results_page_url` on `make_purchase()`.
+  - `add_user_details` on `get_status()`, and `add_customer` and
+    `add_user_details` on `cancel_purchase()`.
+
 ## [3.0.0] - 2026-10-21
 
 ### Added

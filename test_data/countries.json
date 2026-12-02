@@ -1,0 +1,5 @@
+[
+    {"country_code": "de", "country_desc": "Germany"},
+    {"country_code": "uk", "country_desc": "United Kingdom"},
+    {"country_code": "us", "country_desc": "United States of America"}
+]

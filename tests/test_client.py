@@ -10,7 +10,10 @@ import requests
 import pyticketswitch
 import pyticketswitch.client as client_module
 from pyticketswitch import exceptions
+from pyticketswitch.agent_reference_transaction import AgentReferenceTransaction
 from pyticketswitch.callout import Callout
+from pyticketswitch.cancelled_item import CancelledItem
+from pyticketswitch.city import City
 from pyticketswitch.client import (
     GET,
     POST,
@@ -18,10 +21,13 @@ from pyticketswitch.client import (
     redact_sensitive_data,
     redact_sensitive_params,
 )
+from pyticketswitch.country import Country
 from pyticketswitch.customer import Customer
 from pyticketswitch.payment_methods import CardDetails, RedirectionDetails
+from pyticketswitch.performance_time import PerformanceTime
 from pyticketswitch.reservation import Reservation
 from pyticketswitch.sold_order import SoldOrder
+from pyticketswitch.source import Source
 from pyticketswitch.status import Status
 from pyticketswitch.supplied_order import SuppliedOrder
 from pyticketswitch.trolley import Trolley
@@ -2686,3 +2692,685 @@ class TestListOrdersSupplied:
 
         with pytest.raises(exceptions.InvalidResponseError):
             client.list_orders_supplied()
+
+
+def load_test_data(name):
+    with open(f"test_data/{name}") as file_handle:
+        return json.load(file_handle)
+
+
+class TestListCountries:
+    def test_list_countries(self, client, monkeypatch):
+        mock_make_request = Mock(return_value=load_test_data("countries.json"))
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        countries = client.list_countries()
+
+        mock_make_request.assert_called_with("countries.v1", {})
+        assert [country.code for country in countries] == ["de", "uk", "us"]
+        assert all(isinstance(country, Country) for country in countries)
+        assert countries[1].description == "United Kingdom"
+
+    def test_list_countries_bad_data(self, client, monkeypatch):
+        monkeypatch.setattr(client, "make_request", Mock(return_value={}))
+
+        with pytest.raises(exceptions.InvalidResponseError):
+            client.list_countries()
+
+
+class TestListCities:
+    def test_list_cities(self, client, monkeypatch):
+        mock_make_request = Mock(return_value=load_test_data("cities.json"))
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        cities = client.list_cities()
+
+        mock_make_request.assert_called_with("cities.v1", {})
+        assert [city.code for city in cities] == ["london-uk", "new_york-us"]
+        assert all(isinstance(city, City) for city in cities)
+
+    def test_list_cities_in_a_country(self, client, monkeypatch):
+        mock_make_request = Mock(return_value=[])
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        assert client.list_cities(country_code="uk", keywords="opera") == []
+
+        mock_make_request.assert_called_with(
+            "cities.v1", {"country_code": "uk", "keywords": "opera"}
+        )
+
+    def test_list_cities_bad_data(self, client, monkeypatch):
+        monkeypatch.setattr(client, "make_request", Mock(return_value={}))
+
+        with pytest.raises(exceptions.InvalidResponseError):
+            client.list_cities()
+
+
+class TestListSources:
+    def test_list_sources(self, client, monkeypatch):
+        mock_make_request = Mock(return_value=load_test_data("sources.json"))
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        sources = client.list_sources()
+
+        mock_make_request.assert_called_with("sources.v1", {})
+        assert [source.code for source in sources] == ["ext_test0", "ext_test1"]
+        assert all(isinstance(source, Source) for source in sources)
+
+    def test_list_sources_sends_parameters(self, client, monkeypatch):
+        mock_make_request = Mock(
+            return_value=load_test_data("sources_with_source_info.json")
+        )
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        sources = client.list_sources(
+            keywords=["nutcracker", "ballet"],
+            start_date=datetime(2027, 1, 1),
+            end_date=datetime(2027, 1, 31),
+            country_code="uk",
+            city_code="london-uk",
+            source_info=True,
+        )
+
+        mock_make_request.assert_called_with(
+            "sources.v1",
+            {
+                "keywords": "nutcracker,ballet",
+                "date_range": "20270101:20270131",
+                "country_code": "uk",
+                "city_code": "london-uk",
+                "req_src_info": True,
+            },
+        )
+        assert sources[0].enquiries_email == "enquiries@example.com"
+
+    def test_list_sources_bad_data(self, client, monkeypatch):
+        monkeypatch.setattr(client, "make_request", Mock(return_value={}))
+
+        with pytest.raises(exceptions.InvalidResponseError):
+            client.list_sources()
+
+
+class TestCheckEmailAddress:
+    def test_check_email_address(self, client, monkeypatch):
+        mock_make_request = Mock(return_value={})
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        assert client.check_email_address("someone@example.com") is True
+
+        mock_make_request.assert_called_with(
+            "email_check.v1", {"email_address": "someone@example.com"}
+        )
+
+    def test_check_email_address_invalid(self, client, monkeypatch):
+        response = {
+            "error_code": 2000,
+            "error_key": "rfc822_no_at",
+            "error_desc": "Email address 'nobody' is invalid: missing @",
+        }
+        fake_response = FakeResponse(status_code=460, json=response)
+        session = Mock(get=Mock(return_value=fake_response))
+        monkeypatch.setattr(client, "get_session", Mock(return_value=session))
+
+        with pytest.raises(exceptions.APIError) as excinfo:
+            client.check_email_address("nobody")
+
+        assert excinfo.value.code == 2000
+
+
+class TestGetTimes:
+    def test_get_times(self, client, monkeypatch):
+        mock_make_request = Mock(return_value=load_test_data("times.json"))
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        times = client.get_times("7AB")
+
+        mock_make_request.assert_called_with("times.v1", {"event_id": "7AB"})
+        assert [time.description for time in times] == ["2.30 PM", "7.30 PM"]
+        assert all(isinstance(time, PerformanceTime) for time in times)
+
+    def test_get_times_sends_parameters(self, client, mock_make_request):
+        client.get_times(
+            "7AB",
+            start_date=datetime(2027, 1, 1),
+            end_date=datetime(2027, 1, 31),
+            number_of_seats=2,
+            using_seat_selection=False,
+            add_unavailable_performances=True,
+            perf_sort_order="localtime_desc",
+            departure_date=datetime(2027, 1, 15),
+            duration=3,
+        )
+
+        mock_make_request.assert_called_with(
+            "times.v1",
+            {
+                "event_id": "7AB",
+                "date_range": "20270101:20270131",
+                "no_of_seats": 2,
+                "using_seat_selection": False,
+                "add_unavailable_performances": True,
+                "perf_sort_order": "localtime_desc",
+                "departure_date": "20270115",
+                "duration": 3,
+            },
+        )
+
+    def test_get_times_needs_using_seat_selection_with_seats(
+        self, client, mock_make_request
+    ):
+        with pytest.raises(exceptions.InvalidParametersError):
+            client.get_times("7AB", number_of_seats=2)
+
+        mock_make_request.assert_not_called()
+
+    def test_get_times_no_results(self, client, monkeypatch):
+        monkeypatch.setattr(client, "make_request", Mock(return_value={}))
+
+        with pytest.raises(exceptions.InvalidResponseError):
+            client.get_times("7AB")
+
+
+class TestGetLayout:
+    def test_get_layout(self, client, monkeypatch):
+        layout = {"sections": [{"name": "Stalls"}]}
+        mock_make_request = Mock(return_value={"layout": layout})
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        assert client.get_layout("7AB-D") == layout
+
+        mock_make_request.assert_called_with("layout.v1", {"perf_id": "7AB-D"})
+
+    def test_get_layout_without_layout(self, client, monkeypatch):
+        monkeypatch.setattr(client, "make_request", Mock(return_value={"layout": {}}))
+
+        assert client.get_layout("7AB-D") == {}
+
+    def test_get_layout_bad_data(self, client, monkeypatch):
+        monkeypatch.setattr(client, "make_request", Mock(return_value={}))
+
+        with pytest.raises(exceptions.InvalidResponseError):
+            client.get_layout("7AB-D")
+
+
+class TestOfflineAvailability:
+    def test_get_offline_availability(self, client, monkeypatch):
+        response = {
+            "availability": {
+                "ticket_type": [
+                    {
+                        "ticket_type_code": "CIRCLE",
+                        "price_band": [{"price_band_code": "A"}],
+                    }
+                ]
+            },
+            "currency_code": "gbp",
+            "currency_details": {"gbp": {"currency_code": "gbp"}},
+        }
+        mock_make_request = Mock(return_value=response)
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        ticket_types, meta = client.get_offline_availability(
+            "7AB-D",
+            number_of_seats=2,
+            discounts=True,
+            example_seats=True,
+            seat_blocks=True,
+            user_commission=True,
+            promo_code="WINTER",
+            departure_date=datetime(2027, 1, 15),
+            duration=3,
+        )
+
+        mock_make_request.assert_called_with(
+            "offline_availability.v1",
+            {
+                "perf_id": "7AB-D",
+                "no_of_seats": 2,
+                "add_discounts": True,
+                "add_example_seats": True,
+                "add_seat_blocks": True,
+                "req_predicted_commission": True,
+                "promo_code": "WINTER",
+                "departure_date": "20270115",
+                "duration": 3,
+            },
+        )
+        assert [ticket_type.code for ticket_type in ticket_types] == ["CIRCLE"]
+        assert meta.default_currency_code == "gbp"
+
+    def test_get_offline_availability_no_availability(self, client, monkeypatch):
+        monkeypatch.setattr(client, "make_request", Mock(return_value={}))
+
+        with pytest.raises(exceptions.InvalidResponseError):
+            client.get_offline_availability("7AB-D")
+
+    def test_get_offline_discounts(self, client, monkeypatch):
+        response = {
+            "discounts": {"discount": [{"discount_code": "ADULT"}]},
+            "currency_code": "gbp",
+            "currency_details": {"gbp": {"currency_code": "gbp"}},
+        }
+        mock_make_request = Mock(return_value=response)
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        discounts, meta = client.get_offline_discounts(
+            "7AB-D",
+            "CIRCLE",
+            "A",
+            number_of_seats=2,
+            promo_code="WINTER",
+            departure_date=datetime(2027, 1, 15),
+            duration=3,
+        )
+
+        mock_make_request.assert_called_with(
+            "offline_discounts.v1",
+            {
+                "perf_id": "7AB-D",
+                "ticket_type_code": "CIRCLE",
+                "price_band_code": "A",
+                "req_predicted_commission": False,
+                "no_of_seats": 2,
+                "promo_code": "WINTER",
+                "departure_date": "20270115",
+                "duration": 3,
+            },
+        )
+        assert [discount.code for discount in discounts] == ["ADULT"]
+        assert meta.default_currency_code == "gbp"
+
+    def test_get_offline_discounts_bad_data(self, client, monkeypatch):
+        monkeypatch.setattr(client, "make_request", Mock(return_value={}))
+
+        with pytest.raises(exceptions.InvalidResponseError):
+            client.get_offline_discounts("7AB-D", "CIRCLE", "A")
+
+
+class TestListCancelledItems:
+    def test_list_cancelled_items(self, client, monkeypatch):
+        mock_make_request = Mock(return_value=load_test_data("cancelled_items.json"))
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        items, statuses = client.list_cancelled_items(datetime(2026, 11, 1, 9, 30))
+
+        mock_make_request.assert_called_with(
+            "cancelled_items.v1",
+            {"earliest_iso8601_date_and_time": "2026-11-01T09:30:00"},
+        )
+        assert [item.transaction_id for item in items] == [
+            "T000-0000-0001",
+            "T000-0000-0002",
+        ]
+        assert all(isinstance(item, CancelledItem) for item in items)
+        assert statuses == []
+
+    def test_list_cancelled_items_with_full_status(self, client, monkeypatch):
+        response = load_test_data("cancelled_items.json")
+        response["full_statuses"] = [
+            {"transaction_status": "purchased", "transaction_id": "T000-0000-0001"},
+            {"transaction_status": "purchased", "transaction_id": "T000-0000-0002"},
+        ]
+        mock_make_request = Mock(return_value=response)
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        items, statuses = client.list_cancelled_items(
+            datetime(2026, 11, 1, 9, 30),
+            latest_cancellation_time=datetime(2026, 11, 4, 17, 0),
+            add_full_status=True,
+            add_customer=True,
+            add_user_details=False,
+        )
+
+        mock_make_request.assert_called_with(
+            "cancelled_items.v1",
+            {
+                "earliest_iso8601_date_and_time": "2026-11-01T09:30:00",
+                "latest_iso8601_date_and_time": "2026-11-04T17:00:00",
+                "add_full_status": True,
+                "add_customer": True,
+                "add_user_details": False,
+            },
+        )
+        assert len(items) == 2
+        assert [status.status for status in statuses] == ["purchased", "purchased"]
+        assert all(isinstance(status, Status) for status in statuses)
+
+    def test_list_cancelled_items_bad_data(self, client, monkeypatch):
+        monkeypatch.setattr(client, "make_request", Mock(return_value={}))
+
+        with pytest.raises(exceptions.InvalidResponseError):
+            client.list_cancelled_items(datetime(2026, 11, 1))
+
+
+class TestLookupAgentReference:
+    def test_lookup_agent_reference(self, client, monkeypatch):
+        mock_make_request = Mock(return_value=load_test_data("lookup_agent_ref.json"))
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        transactions = client.lookup_agent_reference("REF-0001")
+
+        mock_make_request.assert_called_with(
+            "lookup_agent_ref.v1", {"agent_reference": "REF-0001"}
+        )
+        assert [transaction.transaction_id for transaction in transactions] == [
+            "T000-0000-0002",
+            "T000-0000-0001",
+        ]
+        assert all(
+            isinstance(transaction, AgentReferenceTransaction)
+            for transaction in transactions
+        )
+
+    def test_lookup_agent_reference_sends_parameters(self, client, monkeypatch):
+        mock_make_request = Mock(return_value={"results": []})
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        transactions = client.lookup_agent_reference(
+            "REF-0001",
+            add_status=True,
+            add_customer=True,
+            add_user_details=True,
+            page=1,
+            page_length=10,
+        )
+
+        mock_make_request.assert_called_with(
+            "lookup_agent_ref.v1",
+            {
+                "agent_reference": "REF-0001",
+                "add_status": True,
+                "add_customer": True,
+                "add_user_details": True,
+                "page_no": 1,
+                "page_len": 10,
+            },
+        )
+        assert transactions == []
+
+    def test_lookup_agent_reference_bad_data(self, client, monkeypatch):
+        monkeypatch.setattr(client, "make_request", Mock(return_value={}))
+
+        with pytest.raises(exceptions.InvalidResponseError):
+            client.lookup_agent_reference("REF-0001")
+
+
+class TestNamedParameters:
+    """The parameters the API reads that are now offered by name.
+
+    Each one is only sent when it is given.
+    """
+
+    def test_list_events(self, client, mock_make_request):
+        client.list_events(
+            add_dead_events=True, add_user_suffixes=False, add_layout_flags=True
+        )
+
+        mock_make_request.assert_called_with(
+            "events.v1",
+            {
+                "add_dead_events": True,
+                "add_user_suffixes": False,
+                "add_layout_flags": True,
+            },
+        )
+
+    def test_get_events(self, client, mock_make_request_for_events):
+        client.get_events(["6IF"], exclude_dead_events=True, add_layout_flags=True)
+
+        mock_make_request_for_events.assert_called_with(
+            "events_by_id.v1",
+            {
+                "event_id_list": "6IF",
+                "exclude_dead_events": True,
+                "add_layout_flags": True,
+            },
+        )
+
+    def test_get_months(self, client, mock_make_request):
+        client.get_months(
+            "6IF",
+            number_of_seats=2,
+            using_seat_selection=True,
+            add_unavailable_performances=False,
+            perf_sort_order="localtime_desc",
+            departure_date=datetime(2027, 1, 15),
+            duration=3,
+        )
+
+        mock_make_request.assert_called_with(
+            "months.v1",
+            {
+                "event_id": "6IF",
+                "no_of_seats": 2,
+                "using_seat_selection": True,
+                "add_unavailable_performances": False,
+                "perf_sort_order": "localtime_desc",
+                "departure_date": "20270115",
+                "duration": 3,
+            },
+        )
+
+    def test_get_months_needs_using_seat_selection_with_seats(
+        self, client, mock_make_request
+    ):
+        with pytest.raises(exceptions.InvalidParametersError):
+            client.get_months("6IF", number_of_seats=2)
+
+        mock_make_request.assert_not_called()
+
+    def test_list_performances(self, client, mock_make_request):
+        client.list_performances(
+            "6IF",
+            number_of_seats=2,
+            using_seat_selection=False,
+            add_unavailable_performances=True,
+            perf_sort_order="localtime_desc",
+            departure_date=datetime(2027, 1, 15),
+            duration=3,
+            add_layout_flags=True,
+        )
+
+        mock_make_request.assert_called_with(
+            "performances.v1",
+            {
+                "event_id": "6IF",
+                "no_of_seats": 2,
+                "using_seat_selection": False,
+                "add_unavailable_performances": True,
+                "perf_sort_order": "localtime_desc",
+                "departure_date": "20270115",
+                "duration": 3,
+                "add_layout_flags": True,
+            },
+        )
+
+    def test_list_performances_needs_using_seat_selection_with_seats(
+        self, client, mock_make_request
+    ):
+        with pytest.raises(exceptions.InvalidParametersError):
+            client.list_performances("6IF", number_of_seats=2)
+
+        mock_make_request.assert_not_called()
+
+    def test_departure_date_must_be_a_date(self, client, mock_make_request):
+        with pytest.raises(exceptions.InvalidParametersError):
+            client.list_performances("6IF", departure_date=20270115)
+
+        mock_make_request.assert_not_called()
+
+    def test_departure_date_as_a_string_is_sent_as_it_is(
+        self, client, mock_make_request
+    ):
+        # it could be passed as a raw extra argument before it had a name
+        client.list_performances("6IF", departure_date="20270115")
+
+        mock_make_request.assert_called_with(
+            "performances.v1", {"event_id": "6IF", "departure_date": "20270115"}
+        )
+
+    def test_get_availability(self, client, mock_make_request_for_availability):
+        client.get_availability(
+            "6IF-A8B",
+            promo_code="WINTER",
+            departure_date=datetime(2027, 1, 15),
+            duration=3,
+        )
+
+        mock_make_request_for_availability.assert_called_with(
+            "availability.v1",
+            {
+                "perf_id": "6IF-A8B",
+                "promo_code": "WINTER",
+                "departure_date": "20270115",
+                "duration": 3,
+            },
+        )
+
+    def test_get_send_methods(self, client, monkeypatch):
+        mock_make_request = Mock(return_value={"send_methods": {}})
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        client.get_send_methods("6IF-A8B", departure_date=datetime(2027, 1, 15))
+
+        mock_make_request.assert_called_with(
+            "send_methods.v1",
+            {"perf_id": "6IF-A8B", "departure_date": "20270115"},
+        )
+
+    def test_get_discounts(self, client, monkeypatch):
+        mock_make_request = Mock(return_value={"discounts": {}})
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        client.get_discounts(
+            "6IF-A8B",
+            "STALLS",
+            "A/pool",
+            number_of_seats=2,
+            promo_code="WINTER",
+            departure_date=datetime(2027, 1, 15),
+            duration=3,
+        )
+
+        mock_make_request.assert_called_with(
+            "discounts.v1",
+            {
+                "perf_id": "6IF-A8B",
+                "ticket_type_code": "STALLS",
+                "price_band_code": "A/pool",
+                "req_predicted_commission": False,
+                "no_of_seats": 2,
+                "promo_code": "WINTER",
+                "departure_date": "20270115",
+                "duration": 3,
+            },
+        )
+
+    @pytest.mark.parametrize(
+        ("method", "endpoint", "response"),
+        [
+            ("get_trolley", "trolley.v1", {"trolley_token": "ABC123"}),
+            ("make_reservation", "reserve.v1", {"trolley_token": "ABC123"}),
+            ("get_upsells", "upsells.v1", {"results": {}}),
+            ("get_addons", "add_ons.v1", {"results": {}}),
+        ],
+    )
+    def test_trolley_calls(self, client, monkeypatch, method, endpoint, response):
+        mock_make_request = Mock(return_value=response)
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        getattr(client, method)(
+            token="ABC123",
+            promo_code="WINTER",
+            departure_date=datetime(2027, 1, 15),
+            duration=3,
+        )
+
+        params = mock_make_request.call_args[0][1]
+        assert mock_make_request.call_args[0][0] == endpoint
+        assert params == {
+            "trolley_token": "ABC123",
+            "promo_code": "WINTER",
+            "departure_date": "20270115",
+            "duration": 3,
+        }
+
+    @pytest.mark.parametrize(
+        ("method", "endpoint"),
+        [("get_upsells", "upsells.v1"), ("get_addons", "add_ons.v1")],
+    )
+    def test_trolley_calls_with_layout_flags(
+        self, client, mock_make_request, method, endpoint
+    ):
+        getattr(client, method)(token="ABC123", add_layout_flags=True)
+
+        mock_make_request.assert_called_with(
+            endpoint, {"trolley_token": "ABC123", "add_layout_flags": True}
+        )
+
+    def test_make_purchase(self, client, monkeypatch):
+        mock_make_request = Mock(return_value={"transaction_status": "purchased"})
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+        customer = Customer("Fred", "Bloggs", ["1 Example Street"], "uk")
+
+        client.make_purchase(
+            "abc123",
+            customer,
+            send_confirmation_email=False,
+            privacy_policy_version="2026-01",
+            results_page_url="https://www.example.com/results",
+        )
+
+        params = mock_make_request.call_args[0][1]
+        assert params["privacy_policy_version"] == "2026-01"
+        assert params["results_page_url"] == "https://www.example.com/results"
+
+    def test_make_purchase_without_the_new_parameters(self, client, monkeypatch):
+        mock_make_request = Mock(return_value={"transaction_status": "purchased"})
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+        customer = Customer("Fred", "Bloggs", ["1 Example Street"], "uk")
+
+        client.make_purchase("abc123", customer)
+
+        params = mock_make_request.call_args[0][1]
+        assert "privacy_policy_version" not in params
+        assert "results_page_url" not in params
+
+    @pytest.mark.parametrize(
+        ("kwargs", "endpoint"),
+        [
+            ({"transaction_uuid": "U-00000001"}, "status.v1"),
+            ({"transaction_id": "T000-0000-0001"}, "trans_id_status.v1"),
+        ],
+    )
+    def test_get_status(self, client, monkeypatch, kwargs, endpoint):
+        mock_make_request = Mock(return_value={})
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        client.get_status(customer=True, add_user_details=True, **kwargs)
+
+        mock_make_request.assert_called_with(
+            endpoint, {"add_customer": True, "add_user_details": True, **kwargs}
+        )
+
+    def test_cancel_purchase(self, client, monkeypatch):
+        mock_make_request = Mock(return_value={})
+        monkeypatch.setattr(client, "make_request", mock_make_request)
+
+        client.cancel_purchase(
+            "U-00000001",
+            cancel_items_list=[1],
+            add_customer=True,
+            add_user_details=False,
+        )
+
+        mock_make_request.assert_called_with(
+            "cancel.v1",
+            {
+                "transaction_uuid": "U-00000001",
+                "cancel_items_list": "1",
+                "add_customer": True,
+                "add_user_details": False,
+            },
+            method="post",
+        )
