@@ -9,17 +9,23 @@ import requests
 
 import pyticketswitch
 from pyticketswitch import exceptions, utils
+from pyticketswitch.agent_reference_transaction import AgentReferenceTransaction
 from pyticketswitch.availability import AvailabilityMeta
 from pyticketswitch.callout import Callout
 from pyticketswitch.cancellation import CancellationResult
+from pyticketswitch.cancelled_item import CancelledItem
+from pyticketswitch.city import City
+from pyticketswitch.country import Country
 from pyticketswitch.currency import CurrencyMeta
 from pyticketswitch.discount import Discount
 from pyticketswitch.event import Event, EventMeta
 from pyticketswitch.month import Month
 from pyticketswitch.performance import Performance, PerformanceMeta
+from pyticketswitch.performance_time import PerformanceTime
 from pyticketswitch.reservation import Reservation
 from pyticketswitch.send_method import SendMethod
 from pyticketswitch.sold_order import SoldOrder
+from pyticketswitch.source import Source
 from pyticketswitch.status import Status
 from pyticketswitch.supplied_order import SuppliedOrder
 from pyticketswitch.ticket_type import TicketType
@@ -555,6 +561,224 @@ class Client:
             params.update(req_src_info=True)
         params.update(kwargs)
 
+    @staticmethod
+    def _departure_params(
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
+    ) -> dict[str, Any]:
+        """Parameters for the departure date and duration of an event.
+
+        Only events that need them (such as hotels and tours) use these, the
+        API ignores them for every other event.
+
+        Args:
+            departure_date (datetime.date): the date of departure. A string
+                is sent as it is, as it was before this was a named argument,
+                so it should be in the ``YYYYMMDD`` format.
+            duration (int): the duration, for example the number of nights.
+
+        Returns:
+            dict: the parameters to send. Empty when neither is set.
+
+        Raises:
+            InvalidParametersError: when departure_date is not a
+                datetime.date object or a string.
+
+        """
+        params: dict[str, Any] = {}
+
+        if departure_date:
+            if isinstance(departure_date, datetime.date):
+                departure_date = departure_date.strftime("%Y%m%d")
+            elif not isinstance(departure_date, str):
+                raise exceptions.InvalidParametersError(
+                    "departure_date is not a datetime.date instance"
+                )
+            params.update(departure_date=departure_date)
+
+        if duration:
+            params.update(duration=duration)
+
+        return params
+
+    def _performance_list_params(
+        self,
+        event_id: str,
+        number_of_seats: int | None = None,
+        using_seat_selection: bool | None = None,
+        add_unavailable_performances: bool | None = None,
+        perf_sort_order: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
+    ) -> dict[str, Any]:
+        """Handle arguments common to the performance, month and time lists.
+
+        Raises:
+            InvalidParametersError: when number_of_seats is given without
+                using_seat_selection, which the API requires with it.
+
+        """
+        if number_of_seats and using_seat_selection is None:
+            raise exceptions.InvalidParametersError(
+                "number_of_seats needs using_seat_selection to be True or False"
+            )
+
+        params: dict[str, Any] = {"event_id": event_id}
+
+        if number_of_seats:
+            params.update(
+                no_of_seats=number_of_seats,
+                using_seat_selection=using_seat_selection,
+            )
+
+        optional_params = {
+            "add_unavailable_performances": add_unavailable_performances,
+            "perf_sort_order": perf_sort_order,
+        }
+        params.update(utils.filter_none_from_parameters(optional_params))
+        params.update(self._departure_params(departure_date, duration))
+
+        return params
+
+    def list_countries(self) -> list[Country]:
+        """List all countries, sorted by name
+
+        Wraps ``/f13/countries.v1``
+
+        Returns:
+            list: a list of :class:`Countries <pyticketswitch.country.Country>`.
+
+        Raises:
+            InvalidResponseError: when the response is in an unexpected format
+
+        """
+        response: Any = self.make_request("countries.v1", {})
+
+        if not isinstance(response, list):
+            raise exceptions.InvalidResponseError("expected a list of countries")
+
+        return [Country.from_api_data(data) for data in response]
+
+    def list_cities(self, country_code: str | None = None, **kwargs: Any) -> list[City]:
+        """List the cities that have events available to the user
+
+        Wraps ``/f13/cities.v1``
+
+        The cities are sorted by country name, then by city name.
+
+        Args:
+            country_code (str): only list cities in this country, specified by
+                its ISO 3166-1 country code. Defaults to :obj:`None`.
+            **kwargs: arbitrary additional raw keyword arguments to add to the
+                parameters, for example the event search criteria.
+
+        Returns:
+            list: a list of :class:`Cities <pyticketswitch.city.City>`.
+
+        Raises:
+            InvalidResponseError: when the response is in an unexpected format
+
+        """
+        params: dict[str, Any] = {}
+
+        if country_code:
+            params.update(country_code=country_code)
+
+        params.update(kwargs)
+
+        response: Any = self.make_request("cities.v1", params)
+
+        if not isinstance(response, list):
+            raise exceptions.InvalidResponseError("expected a list of cities")
+
+        return [City.from_api_data(data) for data in response]
+
+    def list_sources(
+        self,
+        keywords: list[str] | None = None,
+        start_date: datetime.date | None = None,
+        end_date: datetime.date | None = None,
+        country_code: str | None = None,
+        city_code: str | None = None,
+        **kwargs: Any,
+    ) -> list[Source]:
+        """List the sources (backend systems) that have events available
+
+        Wraps ``/f13/sources.v1``
+
+        The sources are the ones that have events matching the same search
+        criteria as :meth:`list_events`. Pass ``source_info=True`` to get the
+        full details of each source rather than only its code and description.
+
+        Args:
+            keywords (list): list of keyword strings. Defaults to :obj:`None`.
+            start_date (datetime.date): only include events that have a
+                performance after this date. Defaults to :obj:`None`.
+            end_date (datetime.date): only include events that have a
+                performance before this date. Defaults to :obj:`None`.
+            country_code (str): only include events in this country, specified
+                by its ISO 3166-1 country code. Defaults to :obj:`None`.
+            city_code (str): only include events in this city, for example
+                ``london-uk``. Defaults to :obj:`None`.
+            **kwargs: see :meth:
+                `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
+                for more info.
+
+        Returns:
+            list: a list of :class:`Sources <pyticketswitch.source.Source>`.
+
+        Raises:
+            InvalidResponseError: when the response is in an unexpected format
+
+        """
+        params: dict[str, Any] = {}
+
+        if keywords:
+            params.update(keywords=",".join(keywords))
+
+        if start_date or end_date:
+            params.update(date_range=utils.date_range_str(start_date, end_date))
+
+        if country_code:
+            params.update(country_code=country_code)
+
+        if city_code:
+            params.update(city_code=city_code)
+
+        self.add_optional_kwargs(params, **kwargs)
+
+        response: Any = self.make_request("sources.v1", params)
+
+        if not isinstance(response, list):
+            raise exceptions.InvalidResponseError("expected a list of sources")
+
+        return [Source.from_api_data(data) for data in response]
+
+    def check_email_address(self, email_address: str) -> bool:
+        """Check that an email address will be accepted at purchase time
+
+        Wraps ``/f13/email_check.v1``
+
+        This makes the same check as :meth:`make_purchase` does, so it can be
+        used to validate a customer's email address before purchasing.
+
+        Args:
+            email_address (str): the email address to check.
+
+        Returns:
+            bool: :obj:`True` when the email address is acceptable.
+
+        Raises:
+            APIError: when the email address is not acceptable. The
+                ``error_code`` is ``2000`` when the address is invalid, with
+                the reason in the message, and ``8`` when the address is
+                blank but the user needs one.
+
+        """
+        self.make_request("email_check.v1", {"email_address": email_address})
+
+        return True
+
     def list_events(
         self,
         keywords: list[str] | None = None,
@@ -569,6 +793,9 @@ class Client:
         sort_order: str | None = None,
         page: int = 0,
         page_length: int = 0,
+        add_dead_events: bool | None = None,
+        add_user_suffixes: bool | None = None,
+        add_layout_flags: bool | None = None,
         **kwargs: Any,
     ) -> tuple[list[Event], EventMeta]:
         """List events with the given parameters
@@ -603,9 +830,9 @@ class Client:
             radius (float): only show events inside this radius
                 relative to the provided coordinates (latitude & longitude
                 above). Units are kilometers. Defaults to :obj:`None`.
-            include_dead (bool): when true results will include all
-                events even if they are dead (are unavailable to purchase
-                from). Defaults to :obj:`False`.
+            include_dead (bool): sends ``include_dead``, which
+                ``events.v1`` does not read. Use **add_dead_events** to include
+                dead events. Defaults to :obj:`False`.
             sort_order (string): order the returned events by the
                 specified metric. See
                 :ref:`sorting search results <sorting_search_results>`.
@@ -613,6 +840,15 @@ class Client:
             page (int): the page of a paginated response.
             page_length (int): how many performances are
                 returned per page.
+            add_dead_events (bool): when :obj:`True` the results include
+                events that are dead (no longer available to purchase from).
+                Defaults to :obj:`None`, which leaves them out.
+            add_user_suffixes (bool): when :obj:`False` the event
+                descriptions are not given the user's automatic suffixes.
+                Defaults to :obj:`None`, which adds them.
+            add_layout_flags (bool): when :obj:`True` each event says whether
+                it has a seating layout (see :meth:`get_layout`). Defaults to
+                :obj:`None`.
             **kwargs: see :meth:
                 `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
                 for more info.
@@ -665,6 +901,13 @@ class Client:
         if page_length > 0:
             params.update(page_len=page_length)
 
+        optional_params = {
+            "add_dead_events": add_dead_events,
+            "add_user_suffixes": add_user_suffixes,
+            "add_layout_flags": add_layout_flags,
+        }
+        params.update(utils.filter_none_from_parameters(optional_params))
+
         self.add_optional_kwargs(params, **kwargs)
 
         response = self.make_request("events.v1", params)
@@ -684,6 +927,8 @@ class Client:
         event_ids: list[str],
         with_addons: bool = False,
         with_upsells: bool = False,
+        exclude_dead_events: bool | None = None,
+        add_layout_flags: bool | None = None,
         **kwargs: Any,
     ) -> tuple[dict[str, Event], EventMeta]:
         """Get events with the given id's
@@ -694,6 +939,12 @@ class Client:
             event_ids (list): list of event IDs
             with_addons (bool): include add-on events
             with_upsells (bool): include upsell events
+            exclude_dead_events (bool): when :obj:`True` events that are dead
+                (no longer available to purchase from) are left out. Defaults
+                to :obj:`None`, which includes them.
+            add_layout_flags (bool): when :obj:`True` each event says whether
+                it has a seating layout (see :meth:`get_layout`). Defaults to
+                :obj:`None`.
             **kwargs:
                 see :meth:
                 `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
@@ -722,6 +973,12 @@ class Client:
 
         if with_upsells:
             params.update(add_upsells=with_upsells)
+
+        optional_params = {
+            "exclude_dead_events": exclude_dead_events,
+            "add_layout_flags": add_layout_flags,
+        }
+        params.update(utils.filter_none_from_parameters(optional_params))
 
         response = self.make_request("events_by_id.v1", params)
 
@@ -769,13 +1026,39 @@ class Client:
         events, meta = self.get_events([event_id], **kwargs)
         return events.get(event_id), meta
 
-    def get_months(self, event_id: str, **kwargs: Any) -> list[Month]:
+    def get_months(
+        self,
+        event_id: str,
+        number_of_seats: int | None = None,
+        using_seat_selection: bool | None = None,
+        add_unavailable_performances: bool | None = None,
+        perf_sort_order: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
+        **kwargs: Any,
+    ) -> list[Month]:
         """Returns a summary of availability accross months.
 
         Wraps `/f13/months.v1`_
 
         Args:
             event_id (str): ID of the event to retrieve
+            number_of_seats (int): only include months with performances that
+                have this many seats available. Needs **using_seat_selection**.
+                Defaults to :obj:`None`.
+            using_seat_selection (bool): whether the customer will choose their
+                own seats, which changes how **number_of_seats** is checked.
+                Required when **number_of_seats** is given.
+            add_unavailable_performances (bool): when :obj:`True` include
+                performances that are not currently available. Defaults to
+                :obj:`None`.
+            perf_sort_order (str): ``localtime_desc`` to sort latest first.
+                Defaults to :obj:`None`, which sorts earliest first.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours). Defaults to :obj:`None`.
+            duration (int): the duration, for events that have one (such as
+                hotels, where it is the number of nights). Defaults to
+                :obj:`None`.
             **kwargs: see :meth:
                 `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
                 for more info.
@@ -784,12 +1067,22 @@ class Client:
             list: :class:`Months <pyticketswitch.month.Month>` ordered chronologically
 
         Raises:
+            InvalidParametersError: when **number_of_seats** is given without
+                **using_seat_selection**.
             InvalidResponse: when the response is in an unexpected format
 
         .. _`/f13/months.v1`: http://docs.ingresso.co.uk/#months
 
         """
-        params: dict[str, Any] = {"event_id": event_id}
+        params = self._performance_list_params(
+            event_id,
+            number_of_seats=number_of_seats,
+            using_seat_selection=using_seat_selection,
+            add_unavailable_performances=add_unavailable_performances,
+            perf_sort_order=perf_sort_order,
+            departure_date=departure_date,
+            duration=duration,
+        )
 
         self.add_optional_kwargs(params, **kwargs)
 
@@ -803,6 +1096,87 @@ class Client:
 
         return [Month.from_api_data(data) for data in raw_months]
 
+    def get_times(
+        self,
+        event_id: str,
+        start_date: datetime.date | None = None,
+        end_date: datetime.date | None = None,
+        number_of_seats: int | None = None,
+        using_seat_selection: bool | None = None,
+        add_unavailable_performances: bool | None = None,
+        perf_sort_order: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
+        **kwargs: Any,
+    ) -> list[PerformanceTime]:
+        """Returns the distinct times of day an event has performances at.
+
+        Wraps ``/f13/times.v1``
+
+        Like :meth:`get_months` this is a summary of the performance list,
+        and it is not paged.
+
+        Args:
+            event_id (str): ID of the event.
+            start_date (datetime.date): only include performances after this
+                date. Defaults to :obj:`None`.
+            end_date (datetime.date): only include performances before this
+                date. Defaults to :obj:`None`.
+            number_of_seats (int): only include performances that have this
+                many seats available. Needs **using_seat_selection**.
+                Defaults to :obj:`None`.
+            using_seat_selection (bool): whether the customer will choose their
+                own seats, which changes how **number_of_seats** is checked.
+                Required when **number_of_seats** is given.
+            add_unavailable_performances (bool): when :obj:`True` include
+                performances that are not currently available. Defaults to
+                :obj:`None`.
+            perf_sort_order (str): ``localtime_desc`` to sort latest first.
+                Defaults to :obj:`None`, which sorts earliest first.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours). Defaults to :obj:`None`.
+            duration (int): the duration, for events that have one (such as
+                hotels, where it is the number of nights). Defaults to
+                :obj:`None`.
+            **kwargs: see :meth:
+                `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
+                for more info.
+
+        Returns:
+            list: :class:`PerformanceTimes
+            <pyticketswitch.performance_time.PerformanceTime>`.
+
+        Raises:
+            InvalidParametersError: when **number_of_seats** is given without
+                **using_seat_selection**.
+            InvalidResponse: when the response is in an unexpected format
+
+        """
+        params = self._performance_list_params(
+            event_id,
+            number_of_seats=number_of_seats,
+            using_seat_selection=using_seat_selection,
+            add_unavailable_performances=add_unavailable_performances,
+            perf_sort_order=perf_sort_order,
+            departure_date=departure_date,
+            duration=duration,
+        )
+
+        if start_date or end_date:
+            params.update(date_range=utils.date_range_str(start_date, end_date))
+
+        self.add_optional_kwargs(params, **kwargs)
+
+        response = self.make_request("times.v1", params)
+
+        if "results" not in response:
+            raise exceptions.InvalidResponseError("got no results key in json response")
+
+        result = response.get("results", {})
+        raw_times = result.get("time", [])
+
+        return [PerformanceTime.from_api_data(data) for data in raw_times]
+
     def list_performances(
         self,
         event_id: str,
@@ -810,6 +1184,13 @@ class Client:
         end_date: datetime.date | None = None,
         page_length: int = 0,
         page: int = 0,
+        number_of_seats: int | None = None,
+        using_seat_selection: bool | None = None,
+        add_unavailable_performances: bool | None = None,
+        perf_sort_order: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
+        add_layout_flags: bool | None = None,
         **kwargs: Any,
     ) -> tuple[list[Performance], PerformanceMeta]:
         """List performances for a specified event
@@ -825,6 +1206,25 @@ class Client:
             page (int): the page of a paginated response.
             page_length (int): how many performances are
                 returned per page.
+            number_of_seats (int): only list performances that have this many
+                seats available. Needs **using_seat_selection**. Defaults to
+                :obj:`None`.
+            using_seat_selection (bool): whether the customer will choose their
+                own seats, which changes how **number_of_seats** is checked.
+                Required when **number_of_seats** is given.
+            add_unavailable_performances (bool): when :obj:`True` include
+                performances that are not currently available. Defaults to
+                :obj:`None`.
+            perf_sort_order (str): ``localtime_desc`` to sort latest first.
+                Defaults to :obj:`None`, which sorts earliest first.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours). Defaults to :obj:`None`.
+            duration (int): the duration, for events that have one (such as
+                hotels, where it is the number of nights). Defaults to
+                :obj:`None`.
+            add_layout_flags (bool): when :obj:`True` the results say whether
+                all the performances have a seating layout (see
+                :meth:`get_layout`). Defaults to :obj:`None`.
             **kwargs: see :meth:
                 `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
                 for more info.
@@ -836,11 +1236,24 @@ class Client:
             for the given event and meta information about the performances.
 
         Raises:
+            InvalidParametersError: when **number_of_seats** is given without
+                **using_seat_selection**.
             InvalidResponse: when the response is in an unexpected format
 
         .. _`/f13/performances.v1`: http://docs.ingresso.co.uk/#performances-list
         """
-        params: dict[str, Any] = {"event_id": event_id}
+        params = self._performance_list_params(
+            event_id,
+            number_of_seats=number_of_seats,
+            using_seat_selection=using_seat_selection,
+            add_unavailable_performances=add_unavailable_performances,
+            perf_sort_order=perf_sort_order,
+            departure_date=departure_date,
+            duration=duration,
+        )
+
+        if add_layout_flags is not None:
+            params.update(add_layout_flags=add_layout_flags)
 
         if page > 0:
             params.update(page_no=page)
@@ -955,6 +1368,9 @@ class Client:
         example_seats: bool = False,
         seat_blocks: bool = False,
         user_commission: bool = False,
+        promo_code: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
         **kwargs: Any,
     ) -> tuple[list[TicketType], AvailabilityMeta]:
         """Fetch available tickets and prices for a given performance
@@ -974,6 +1390,13 @@ class Client:
                 available. Defaults to :obj:`False`.
             user_commission (bool): request user commission for each
                 price band/discount. Defaults to :obj:`False`
+            promo_code (str): a marketing promotion code, which can unlock
+                extra discounts. Defaults to :obj:`None`.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours). Defaults to :obj:`None`.
+            duration (int): the duration, for events that have one (such as
+                hotels, where it is the number of nights). Defaults to
+                :obj:`None`.
             **kwargs: see :meth:
                 `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
                 for more info.
@@ -996,6 +1419,104 @@ class Client:
 
         .. _`/f13/availability.v1`: http://docs.ingresso.co.uk/#availability
         """
+        return self._get_availability(
+            "availability.v1",
+            performance_id,
+            number_of_seats=number_of_seats,
+            discounts=discounts,
+            example_seats=example_seats,
+            seat_blocks=seat_blocks,
+            user_commission=user_commission,
+            promo_code=promo_code,
+            departure_date=departure_date,
+            duration=duration,
+            **kwargs,
+        )
+
+    def get_offline_availability(
+        self,
+        performance_id: str,
+        number_of_seats: int | None = None,
+        discounts: bool = False,
+        example_seats: bool = False,
+        seat_blocks: bool = False,
+        user_commission: bool = False,
+        promo_code: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
+        **kwargs: Any,
+    ) -> tuple[list[TicketType], AvailabilityMeta]:
+        """Fetch cached tickets and prices for a given performance
+
+        Wraps ``/f13/offline_availability.v1``
+
+        This takes the same arguments and returns the same objects as
+        :meth:`get_availability`, but the data comes from Ingresso's cache
+        of availability instead of a live call to the backend system. It is
+        faster, but may be out of date, so use :meth:`get_availability` before
+        reserving.
+
+        Args:
+            performance_id (string): identifier of the target performance.
+            number_of_seats (int): number of seats that we after,
+                Defaults to :obj:`None`.
+            discounts (bool): request all discount options for all
+                price bands in response. Defaults to :obj:`False`.
+            example_seats (bool): request example seats for seated
+                events. Defaults to :obj:`False`.
+            seat_blocks (bool): request seating information if
+                available. Defaults to :obj:`False`.
+            user_commission (bool): request user commission for each
+                price band/discount. Defaults to :obj:`False`
+            promo_code (str): a marketing promotion code, which can unlock
+                extra discounts. Defaults to :obj:`None`.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours). Defaults to :obj:`None`.
+            duration (int): the duration, for events that have one (such as
+                hotels, where it is the number of nights). Defaults to
+                :obj:`None`.
+            **kwargs: see :meth:
+                `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
+                for more info.
+
+        Returns:
+           list, :class:`AvailabilityMeta <pyticketswitch.availability.AvailabilityMeta>`:
+           a list of :class:`TicketTypes <pyticketswitch.ticket_type.TicketType>`
+           and and meta data about the response.
+
+        Raises:
+            InvalidResponse: when the response is in an unexpected format.
+
+        """
+        return self._get_availability(
+            "offline_availability.v1",
+            performance_id,
+            number_of_seats=number_of_seats,
+            discounts=discounts,
+            example_seats=example_seats,
+            seat_blocks=seat_blocks,
+            user_commission=user_commission,
+            promo_code=promo_code,
+            departure_date=departure_date,
+            duration=duration,
+            **kwargs,
+        )
+
+    def _get_availability(
+        self,
+        endpoint: str,
+        performance_id: str,
+        number_of_seats: int | None = None,
+        discounts: bool = False,
+        example_seats: bool = False,
+        seat_blocks: bool = False,
+        user_commission: bool = False,
+        promo_code: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
+        **kwargs: Any,
+    ) -> tuple[list[TicketType], AvailabilityMeta]:
+        """Handle the calls to the live and the offline availability."""
         params: dict[str, Any] = {"perf_id": performance_id}
 
         if number_of_seats:
@@ -1013,9 +1534,14 @@ class Client:
         if user_commission:
             params.update(req_predicted_commission=True)
 
+        if promo_code is not None:
+            params.update(promo_code=promo_code)
+
+        params.update(self._departure_params(departure_date, duration))
+
         self.add_optional_kwargs(params, **kwargs)
 
-        response = self.make_request("availability.v1", params)
+        response = self.make_request(endpoint, params)
 
         if "availability" not in response:
             raise exceptions.InvalidResponseError(
@@ -1034,7 +1560,10 @@ class Client:
         return availability, meta
 
     def get_send_methods(
-        self, performance_id: str, **kwargs: Any
+        self,
+        performance_id: str,
+        departure_date: datetime.date | str | None = None,
+        **kwargs: Any,
     ) -> tuple[list[SendMethod], CurrencyMeta]:
         """Fetch available delivery methods for a given performance
 
@@ -1042,6 +1571,8 @@ class Client:
 
         Args:
             performance_id (string): identifier of the target performance.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours). Defaults to :obj:`None`.
             **kwargs: see :meth:
                 `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
                 for more info.
@@ -1057,6 +1588,7 @@ class Client:
         .. _`/f13/send_methods.v1`: http://docs.ingresso.co.uk/#send-methods
         """
         params: dict[str, Any] = {"perf_id": performance_id}
+        params.update(self._departure_params(departure_date))
         self.add_optional_kwargs(params, **kwargs)
 
         response = self.make_request("send_methods.v1", params)
@@ -1077,12 +1609,44 @@ class Client:
 
         return send_methods, meta
 
+    def get_layout(self, performance_id: str) -> dict[str, Any]:
+        """Fetch the seating layout of a performance
+
+        Wraps ``/f13/layout.v1``
+
+        The layout comes from Ingresso's seating plan service and is returned
+        as it is. Use ``add_layout_flags=True`` on :meth:`list_events`,
+        :meth:`get_events` or :meth:`list_performances` to find out which
+        events have a layout.
+
+        Args:
+            performance_id (str): identifier of the target performance.
+
+        Returns:
+            dict: the seating layout. It is empty when the performance has no
+            layout, or is not visible to the user.
+
+        Raises:
+            InvalidResponseError: when the response is in an unexpected format
+
+        """
+        response = self.make_request("layout.v1", {"perf_id": performance_id})
+
+        if "layout" not in response:
+            raise exceptions.InvalidResponseError("got no layout key in json response")
+
+        return response["layout"]
+
     def get_discounts(
         self,
         performance_id: str,
         ticket_type_code: str,
         price_band_code: str,
         user_commission: bool = False,
+        number_of_seats: int | None = None,
+        promo_code: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
         **kwargs: Any,
     ) -> tuple[list[Discount], CurrencyMeta]:
         """Fetch available discounts for a ticket_type/price band combination
@@ -1095,6 +1659,15 @@ class Client:
             price_band_code (string): code for the target price band.
             user_commission (bool): if True then return the user_commission,
                 otherwise do not return the user_commission. Defaults to False.
+            number_of_seats (int): number of seats that we are after.
+                Defaults to :obj:`None`.
+            promo_code (str): a marketing promotion code, which can unlock
+                extra discounts. Defaults to :obj:`None`.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours). Defaults to :obj:`None`.
+            duration (int): the duration, for events that have one (such as
+                hotels, where it is the number of nights). Defaults to
+                :obj:`None`.
             **kwargs: see :meth:
                 `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
                 for more info.
@@ -1109,15 +1682,113 @@ class Client:
 
         .. _`/f13/discounts.v1`: http://docs.ingresso.co.uk/#discounts
         """
+        return self._get_discounts(
+            "discounts.v1",
+            performance_id,
+            ticket_type_code,
+            price_band_code,
+            user_commission=user_commission,
+            number_of_seats=number_of_seats,
+            promo_code=promo_code,
+            departure_date=departure_date,
+            duration=duration,
+            **kwargs,
+        )
+
+    def get_offline_discounts(
+        self,
+        performance_id: str,
+        ticket_type_code: str,
+        price_band_code: str,
+        user_commission: bool = False,
+        number_of_seats: int | None = None,
+        promo_code: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
+        **kwargs: Any,
+    ) -> tuple[list[Discount], CurrencyMeta]:
+        """Fetch cached discounts for a ticket_type/price band combination
+
+        Wraps ``/f13/offline_discounts.v1``
+
+        This takes the same arguments and returns the same objects as
+        :meth:`get_discounts`, but the data comes from Ingresso's cache of
+        availability instead of a live call to the backend system. It is
+        faster, but may be out of date.
+
+        Args:
+            performance_id (string): identifier of the target performance.
+            ticket_type_code (string): code for the target ticket type.
+            price_band_code (string): code for the target price band.
+            user_commission (bool): if True then return the user_commission,
+                otherwise do not return the user_commission. Defaults to False.
+            number_of_seats (int): number of seats that we are after.
+                Defaults to :obj:`None`.
+            promo_code (str): a marketing promotion code, which can unlock
+                extra discounts. Defaults to :obj:`None`.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours). Defaults to :obj:`None`.
+            duration (int): the duration, for events that have one (such as
+                hotels, where it is the number of nights). Defaults to
+                :obj:`None`.
+            **kwargs: see :meth:
+                `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
+                for more info.
+
+        Returns:
+           list, :class:`CurrencyMeta <pyticketswitch.currency.CurrencyMeta>`:
+           a list of :class:`Discounts <pyticketswitch.discount.Discount>`
+           and information about the currencies of the prices in the response.
+
+        Raises:
+            InvalidResponse: when the response is in an unexpected format.
+
+        """
+        return self._get_discounts(
+            "offline_discounts.v1",
+            performance_id,
+            ticket_type_code,
+            price_band_code,
+            user_commission=user_commission,
+            number_of_seats=number_of_seats,
+            promo_code=promo_code,
+            departure_date=departure_date,
+            duration=duration,
+            **kwargs,
+        )
+
+    def _get_discounts(
+        self,
+        endpoint: str,
+        performance_id: str,
+        ticket_type_code: str,
+        price_band_code: str,
+        user_commission: bool = False,
+        number_of_seats: int | None = None,
+        promo_code: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
+        **kwargs: Any,
+    ) -> tuple[list[Discount], CurrencyMeta]:
+        """Handle the calls to the live and the offline discounts."""
         params: dict[str, Any] = {
             "perf_id": performance_id,
             "ticket_type_code": ticket_type_code,
             "price_band_code": price_band_code,
             "req_predicted_commission": user_commission,
         }
+
+        if number_of_seats:
+            params.update(no_of_seats=number_of_seats)
+
+        if promo_code is not None:
+            params.update(promo_code=promo_code)
+
+        params.update(self._departure_params(departure_date, duration))
+
         self.add_optional_kwargs(params, **kwargs)
 
-        response = self.make_request("discounts.v1", params)
+        response = self.make_request(endpoint, params)
 
         if "discounts" not in response:
             raise exceptions.InvalidResponseError(
@@ -1145,6 +1816,9 @@ class Client:
         performance_id: str | None = None,
         price_band_code: str | None = None,
         item_numbers_to_remove: list[int] | None = None,
+        promo_code: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Handle arguments common to the
@@ -1174,6 +1848,12 @@ class Client:
                 the trolley
             item_numbers_to_remove: (list): list of item numbers to
                 remove from trolley.
+            promo_code (str): a marketing promotion code, which can unlock
+                extra discounts.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours).
+            duration (int): the duration, for events that have one (such as
+                hotels, where it is the number of nights).
             **kwargs: arbitary additional raw keyword arguments to add the
                 parameters.
 
@@ -1235,6 +1915,11 @@ class Client:
                 }
             )
 
+        if promo_code is not None:
+            params.update(promo_code=promo_code)
+
+        params.update(self._departure_params(departure_date, duration))
+
         self.add_optional_kwargs(params, **kwargs)
 
         return params
@@ -1251,6 +1936,9 @@ class Client:
         price_band_code: str | None = None,
         item_numbers_to_remove: list[int] | None = None,
         raise_on_unavailable_order: bool = False,
+        promo_code: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
         **kwargs: Any,
     ) -> tuple[Trolley, CurrencyMeta]:
         """Retrieve the contents of a trolley from the API.
@@ -1278,6 +1966,13 @@ class Client:
             raise_on_unavailable_order (bool): When set to ``True`` this method
                 will raise an exception when the API was not able to add an
                 order to the trolley as it was unavailable.
+            promo_code (str): a marketing promotion code, which can unlock
+                extra discounts. Defaults to :obj:`None`.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours). Defaults to :obj:`None`.
+            duration (int): the duration, for events that have one (such as
+                hotels, where it is the number of nights). Defaults to
+                :obj:`None`.
             **kwargs: arbitary additional raw keyword arguments to add the
                 parameters.
 
@@ -1307,6 +2002,9 @@ class Client:
             performance_id=performance_id,
             price_band_code=price_band_code,
             item_numbers_to_remove=item_numbers_to_remove,
+            promo_code=promo_code,
+            departure_date=departure_date,
+            duration=duration,
             **kwargs,
         )
 
@@ -1335,6 +2033,10 @@ class Client:
         performance_id: str | None = None,
         price_band_code: str | None = None,
         item_numbers_to_remove: list[int] | None = None,
+        promo_code: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
+        add_layout_flags: bool | None = None,
         **kwargs: Any,
     ) -> tuple[list[Event], EventMeta]:
         """Retrieve a list of upsell events related to a trolley from the API.
@@ -1363,6 +2065,14 @@ class Client:
                 specified price band added.
             item_numbers_to_remove: (list): trolley with a list of
                 item numbers removed.
+            promo_code (str): a marketing promotion code, which can unlock
+                extra discounts.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours).
+            duration (int): the duration, for events that have one (such as
+                hotels, where it is the number of nights).
+            add_layout_flags (bool): when :obj:`True` each event says whether
+                it has a seating layout (see :meth:`get_layout`).
             **kwargs: arbitary additional raw keyword arguments to add the
                 parameters.
 
@@ -1389,8 +2099,14 @@ class Client:
             performance_id=performance_id,
             price_band_code=price_band_code,
             item_numbers_to_remove=item_numbers_to_remove,
+            promo_code=promo_code,
+            departure_date=departure_date,
+            duration=duration,
             **kwargs,
         )
+
+        if add_layout_flags is not None:
+            params.update(add_layout_flags=add_layout_flags)
 
         response = self.make_request("upsells.v1", params)
 
@@ -1417,6 +2133,10 @@ class Client:
         performance_id: str | None = None,
         price_band_code: str | None = None,
         item_numbers_to_remove: list[int] | None = None,
+        promo_code: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
+        add_layout_flags: bool | None = None,
         **kwargs: Any,
     ) -> tuple[list[Event], EventMeta]:
         """Retrieve a list of add-on events from the API.
@@ -1440,6 +2160,14 @@ class Client:
                 specified price band added.
             item_numbers_to_remove: (list): trolley with a list of
                 item numbers removed.
+            promo_code (str): a marketing promotion code, which can unlock
+                extra discounts.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours).
+            duration (int): the duration, for events that have one (such as
+                hotels, where it is the number of nights).
+            add_layout_flags (bool): when :obj:`True` each event says whether
+                it has a seating layout (see :meth:`get_layout`).
             **kwargs: arbitrary additional raw keyword arguments to add to the
                 parameters.
 
@@ -1465,8 +2193,14 @@ class Client:
             performance_id=performance_id,
             price_band_code=price_band_code,
             item_numbers_to_remove=item_numbers_to_remove,
+            promo_code=promo_code,
+            departure_date=departure_date,
+            duration=duration,
             **kwargs,
         )
+
+        if add_layout_flags is not None:
+            params.update(add_layout_flags=add_layout_flags)
 
         response = self.make_request("add_ons.v1", params)
 
@@ -1494,6 +2228,9 @@ class Client:
         price_band_code: str | None = None,
         item_numbers_to_remove: list[int] | None = None,
         raise_on_unavailable_order: bool = False,
+        promo_code: str | None = None,
+        departure_date: datetime.date | str | None = None,
+        duration: int | None = None,
         **kwargs: Any,
     ) -> tuple[Reservation, CurrencyMeta]:
         """Attempt to reserve all the items in the given trolley
@@ -1533,6 +2270,13 @@ class Client:
             raise_on_unavailable_order (bool): When set to ``True`` this method
                 will raise an exception when the API was not able to add an
                 order to the trolley as it was unavailable.
+            promo_code (str): a marketing promotion code, which can unlock
+                extra discounts. Defaults to :obj:`None`.
+            departure_date (datetime.date): the departure date, for events
+                that need one (such as tours). Defaults to :obj:`None`.
+            duration (int): the duration, for events that have one (such as
+                hotels, where it is the number of nights). Defaults to
+                :obj:`None`.
             **kwargs: arbitary additional raw keyword arguments to add the
                 parameters.
 
@@ -1562,6 +2306,9 @@ class Client:
             performance_id=performance_id,
             price_band_code=price_band_code,
             item_numbers_to_remove=item_numbers_to_remove,
+            promo_code=promo_code,
+            departure_date=departure_date,
+            duration=duration,
             **kwargs,
         )
 
@@ -1646,6 +2393,7 @@ class Client:
         transaction_id: str | None = None,
         customer: bool = False,
         external_sale_page: bool = False,
+        add_user_details: bool | None = None,
         **kwargs: Any,
     ) -> tuple[Status, CurrencyMeta]:
         """Get the status of reservation, purchase or transaction.
@@ -1666,6 +2414,8 @@ class Client:
             external_sale_page (bool): include the saved html of the
                 sale/confirmation page if you asked us to save it for you.
                 Defaults to :obj:`None`
+            add_user_details (bool): include details of the user that made
+                the purchase. Defaults to :obj:`None`.
             **kwargs: arbitary keyword parameters to pass directly to the API.
 
         Returns:
@@ -1683,6 +2433,9 @@ class Client:
 
         if external_sale_page:
             params.update(add_external_sale_page=True)
+
+        if add_user_details is not None:
+            params.update(add_user_details=add_user_details)
 
         self.add_optional_kwargs(params, **kwargs)
 
@@ -1939,6 +2692,152 @@ class Client:
 
         return [SuppliedOrder.from_api_data(order) for order in response["orders"]]
 
+    def list_cancelled_items(
+        self,
+        earliest_cancellation_time: datetime.datetime,
+        latest_cancellation_time: datetime.datetime | None = None,
+        add_full_status: bool | None = None,
+        add_customer: bool | None = None,
+        add_user_details: bool | None = None,
+        **kwargs: Any,
+    ) -> tuple[list[CancelledItem], list[Status]]:
+        """List the items reserved by the calling user that have been cancelled
+
+        Wraps ``/f13/cancelled_items.v1``
+
+        This is meant for polling to find out whether any earlier purchases
+        have since been cancelled.
+
+        Args:
+            earliest_cancellation_time (datetime.datetime): only return items
+                cancelled on or after this time.
+            latest_cancellation_time (datetime.datetime): only return items
+                cancelled on or before this time. Defaults to :obj:`None`,
+                which means up to now.
+            add_full_status (bool): also return the full status of each
+                transaction that has a cancelled item. This is much slower.
+                Defaults to :obj:`None`.
+            add_customer (bool): include the customer details in the full
+                statuses. Defaults to :obj:`None`.
+            add_user_details (bool): include details of the user that made the
+                purchase in the full statuses. Defaults to :obj:`None`.
+            **kwargs: see :meth:
+                `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
+                for more info.
+
+        Returns:
+            list, list: a list of :class:`CancelledItems
+            <pyticketswitch.cancelled_item.CancelledItem>`, in the order they
+            were cancelled, and a list of :class:`Statuses
+            <pyticketswitch.status.Status>`, one per transaction. The statuses
+            are only returned with ``add_full_status=True``, otherwise the
+            list is empty.
+
+        Raises:
+            InvalidResponseError: when the response is in an unexpected format
+
+        """
+        params: dict[str, Any] = {
+            "earliest_iso8601_date_and_time": earliest_cancellation_time.isoformat(),
+        }
+
+        if latest_cancellation_time:
+            params.update(
+                latest_iso8601_date_and_time=latest_cancellation_time.isoformat()
+            )
+
+        optional_params = {
+            "add_full_status": add_full_status,
+            "add_customer": add_customer,
+            "add_user_details": add_user_details,
+        }
+        params.update(utils.filter_none_from_parameters(optional_params))
+
+        self.add_optional_kwargs(params, **kwargs)
+
+        response = self.make_request("cancelled_items.v1", params)
+
+        if "cancelled_items" not in response:
+            raise exceptions.InvalidResponseError(
+                "got no cancelled_items key in json response"
+            )
+
+        cancelled_items = [
+            CancelledItem.from_api_data(data) for data in response["cancelled_items"]
+        ]
+        statuses = [
+            Status.from_api_data(data) for data in response.get("full_statuses", [])
+        ]
+
+        return cancelled_items, statuses
+
+    def lookup_agent_reference(
+        self,
+        agent_reference: str,
+        add_status: bool | None = None,
+        add_customer: bool | None = None,
+        add_user_details: bool | None = None,
+        page: int = 0,
+        page_length: int = 0,
+        **kwargs: Any,
+    ) -> list[AgentReferenceTransaction]:
+        """Find the transactions the calling user purchased with an agent reference
+
+        Wraps ``/f13/lookup_agent_ref.v1``
+
+        The match is exact, and a transaction can be found as soon as it has
+        been purchased, so this can be used to check on a purchase that has
+        just been made.
+
+        Args:
+            agent_reference (str): the agent reference given at purchase time.
+            add_status (bool): also return the full status of each
+                transaction. Defaults to :obj:`None`.
+            add_customer (bool): include the customer details in the full
+                statuses. Defaults to :obj:`None`.
+            add_user_details (bool): include details of the user that made the
+                purchase in the full statuses. Defaults to :obj:`None`.
+            page (int): the page of a paginated response, starting at zero.
+            page_length (int): how many transactions are returned per page.
+            **kwargs: see :meth:
+                `add_optional_kwargs <pyticketswitch.client.Client.add_optional_kwargs>`
+                for more info.
+
+        Returns:
+            list: a list of :class:`AgentReferenceTransactions
+            <pyticketswitch.agent_reference_transaction.AgentReferenceTransaction>`,
+            most recently purchased first.
+
+        Raises:
+            InvalidResponseError: when the response is in an unexpected format
+
+        """
+        params: dict[str, Any] = {"agent_reference": agent_reference}
+
+        optional_params = {
+            "add_status": add_status,
+            "add_customer": add_customer,
+            "add_user_details": add_user_details,
+        }
+        params.update(utils.filter_none_from_parameters(optional_params))
+
+        if page > 0:
+            params.update(page_no=page)
+        if page_length > 0:
+            params.update(page_len=page_length)
+
+        self.add_optional_kwargs(params, **kwargs)
+
+        response = self.make_request("lookup_agent_ref.v1", params)
+
+        if "results" not in response:
+            raise exceptions.InvalidResponseError("got no results key in json response")
+
+        return [
+            AgentReferenceTransaction.from_api_data(data)
+            for data in response["results"]
+        ]
+
     def make_purchase(
         self,
         transaction_uuid: str,
@@ -1946,6 +2845,8 @@ class Client:
         payment_method: PaymentMethod | None = None,
         send_confirmation_email: bool = True,
         agent_reference: str | None = None,
+        privacy_policy_version: str | None = None,
+        results_page_url: str | None = None,
         **kwargs: Any,
     ) -> tuple[Status | None, Callout | None, CurrencyMeta]:
         """Purchase tickets for an existing reservation.
@@ -1969,6 +2870,11 @@ class Client:
                 :obj:`False`.
             agent_reference (str): an optional custom transaction reference to be
                 stored in the Ingresso platform
+            privacy_policy_version (str): the version of the privacy policy the
+                customer agreed to. Defaults to :obj:`None`.
+            results_page_url (str): the URL of your page that shows the
+                customer the result of the purchase. Must begin with
+                ``http://`` or ``https://``. Defaults to :obj:`None`.
             **kwargs: arbitrary keyword arguments to send with the request.
 
         Returns:
@@ -2005,6 +2911,12 @@ class Client:
 
         if agent_reference:
             params.update(agent_reference=agent_reference)
+
+        optional_params = {
+            "privacy_policy_version": privacy_policy_version,
+            "results_page_url": results_page_url,
+        }
+        params.update(utils.filter_none_from_parameters(optional_params))
 
         params.update(kwargs)
 
@@ -2150,6 +3062,8 @@ class Client:
         self,
         transaction_uuid: str,
         cancel_items_list: list[int] | None = None,
+        add_customer: bool | None = None,
+        add_user_details: bool | None = None,
         **kwargs: Any,
     ) -> tuple[CancellationResult, CurrencyMeta]:
         """Attempt cancellation of item numbers from the transaction, specified in
@@ -2161,6 +3075,10 @@ class Client:
         Args:
             transaction_uuid (str): identifier for the transaction.
             cancel_items_list (list): a list of item numbers to cancel.
+            add_customer (bool): include the customer details in the status
+                of the transaction. Defaults to :obj:`None`.
+            add_user_details (bool): include details of the user that made
+                the purchase. Defaults to :obj:`None`.
             **kwargs: arbitary keyword parameters to pass directly to the API.
 
         Returns:
@@ -2177,6 +3095,12 @@ class Client:
         }
         if cancel_items_list:
             params.update(cancel_items_list=",".join(map(str, cancel_items_list)))
+
+        optional_params = {
+            "add_customer": add_customer,
+            "add_user_details": add_user_details,
+        }
+        params.update(utils.filter_none_from_parameters(optional_params))
 
         self.add_optional_kwargs(params, **kwargs)
 
