@@ -169,17 +169,22 @@ class PerformanceMeta(PaginationMixin, CurrencyMeta):
             <events_that_dont_need_performance_selection>` for more
             information.
         has_names: (bool): indicates that the related performances have names
+        all_perfs_have_layout (bool): whether every performance has a seating
+            layout. Only set when the list was requested with
+            **add_layout_flags**, otherwise :obj:`None`.
     """
 
     def __init__(
         self,
         auto_select: bool = False,
         has_names: bool = False,
+        all_perfs_have_layout: bool | None = None,
         *args: Any,
         **kwargs: Any,
     ) -> None:
         self.auto_select = auto_select
         self.has_names = has_names
+        self.all_perfs_have_layout = all_perfs_have_layout
         super().__init__(*args, **kwargs)
 
     @classmethod
@@ -199,5 +204,8 @@ class PerformanceMeta(PaginationMixin, CurrencyMeta):
         inst = super().from_api_data(data)
         inst.auto_select = data.get("autoselect_this_performance", False)
         inst.has_names = data.get("results", {}).get("has_perf_names", False)
+        inst.all_perfs_have_layout = data.get("results", {}).get(
+            "all_perfs_have_layout"
+        )
 
         return inst

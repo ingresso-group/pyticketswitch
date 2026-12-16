@@ -626,10 +626,11 @@ class Client:
         params: dict[str, Any] = {"event_id": event_id}
 
         if number_of_seats:
-            params.update(
-                no_of_seats=number_of_seats,
-                using_seat_selection=using_seat_selection,
-            )
+            params.update(no_of_seats=number_of_seats)
+
+        # sent whenever given, so a raw no_of_seats in kwargs keeps its flag
+        if using_seat_selection is not None:
+            params.update(using_seat_selection=using_seat_selection)
 
         optional_params = {
             "add_unavailable_performances": add_unavailable_performances,

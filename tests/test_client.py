@@ -3185,6 +3185,16 @@ class TestNamedParameters:
             },
         )
 
+    def test_list_performances_keeps_using_seat_selection_with_raw_seats(
+        self, client, mock_make_request
+    ):
+        client.list_performances("6IF", no_of_seats=2, using_seat_selection=False)
+
+        mock_make_request.assert_called_with(
+            "performances.v1",
+            {"event_id": "6IF", "no_of_seats": 2, "using_seat_selection": False},
+        )
+
     def test_list_performances_needs_using_seat_selection_with_seats(
         self, client, mock_make_request
     ):
