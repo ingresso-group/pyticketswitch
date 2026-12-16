@@ -1,0 +1,28 @@
+{
+    "cancelled_items": [
+        {
+            "backend_cancellation_ref": "CANCEL-0001",
+            "cancellation_comment": "Performance cancelled",
+            "cancellation_timestamp": {
+                "cancellation_date_desc": "Mon, 2nd November 2026",
+                "cancellation_iso8601_date_and_time": "2026-11-02T10:15:00Z",
+                "cancellation_time_desc": "10.15 AM"
+            },
+            "item_number": 1,
+            "transaction_id": "T000-0000-0001",
+            "transaction_uuid": "U-00000001"
+        },
+        {
+            "backend_cancellation_ref": "CANCEL-0002",
+            "cancellation_comment": "",
+            "cancellation_timestamp": {
+                "cancellation_date_desc": "Tue, 3rd November 2026",
+                "cancellation_iso8601_date_and_time": "2026-11-03T16:45:00Z",
+                "cancellation_time_desc": "4.45 PM"
+            },
+            "item_number": 2,
+            "transaction_id": "T000-0000-0002",
+            "transaction_uuid": "U-00000002"
+        }
+    ]
+}

@@ -1,0 +1,17 @@
+[
+    {
+        "source_after_sales_email": "aftersales@example.com",
+        "source_code": "ext_test0",
+        "source_customer_services_url": "https://www.example.com/help",
+        "source_desc_from_config": "External Test Backend 0",
+        "source_enquiries_email": "enquiries@example.com",
+        "source_international_fax": "",
+        "source_international_phone": "+44 20 0000 0000",
+        "source_local_fax": "",
+        "source_local_phone": "020 0000 0000",
+        "source_postal_addr": "1 Example Street, London",
+        "source_system_class": "ext_test",
+        "source_system_type_string": "External test system",
+        "source_t_and_c": "Tickets are non-refundable."
+    }
+]

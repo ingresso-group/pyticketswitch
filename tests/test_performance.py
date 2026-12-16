@@ -229,6 +229,14 @@ class TestPerformanceMeta:
 
         assert meta.auto_select is True
         assert meta.has_names is True
+        assert meta.all_perfs_have_layout is None
         assert meta.total_results == 1
         assert "gbp" in meta.currencies
         assert meta.default_currency_code == "gbp"
+
+    def test_from_api_data_with_layout_flags(self):
+        data = {"results": {"all_perfs_have_layout": True, "performance": []}}
+
+        meta = PerformanceMeta.from_api_data(data)
+
+        assert meta.all_perfs_have_layout is True

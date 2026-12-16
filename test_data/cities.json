@@ -1,0 +1,20 @@
+[
+    {
+        "city_desc": "London",
+        "city_key": "london-uk",
+        "city_lat": 51.5072,
+        "city_long": -0.1276,
+        "city_rad_km": 30,
+        "country_code": "uk",
+        "country_desc": "United Kingdom"
+    },
+    {
+        "city_desc": "New York",
+        "city_key": "new_york-us",
+        "city_lat": 40.7128,
+        "city_long": -74.006,
+        "city_rad_km": 40,
+        "country_code": "us",
+        "country_desc": "United States of America"
+    }
+]

@@ -58,6 +58,15 @@ The follow are the core business objects.
 .. autoclass:: pyticketswitch.supplied_order.SuppliedOrder
    :members:
    :inherited-members:
+.. autoclass:: pyticketswitch.cancelled_item.CancelledItem
+   :members:
+   :inherited-members:
+.. autoclass:: pyticketswitch.agent_reference_transaction.AgentReferenceTransaction
+   :members:
+   :inherited-members:
+.. autoclass:: pyticketswitch.performance_time.PerformanceTime
+   :members:
+   :inherited-members:
 
 Bundles and Orders
 ------------------
@@ -232,6 +241,12 @@ Miscellaneous
    :members:
    :inherited-members:
 .. autoclass:: pyticketswitch.country.Country
+   :members:
+   :inherited-members:
+.. autoclass:: pyticketswitch.city.City
+   :members:
+   :inherited-members:
+.. autoclass:: pyticketswitch.source.Source
    :members:
    :inherited-members:
 .. autoclass:: pyticketswitch.user.User

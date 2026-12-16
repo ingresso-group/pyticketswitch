@@ -1,0 +1,21 @@
+{
+    "paging_status": {
+        "page_length": 50,
+        "page_number": 0,
+        "pages_remaining": 0,
+        "results_remaining": 0,
+        "total_unpaged_results": 2
+    },
+    "results": [
+        {
+            "purchase_iso8601_date_and_time": "2026-11-02T10:15:00Z",
+            "transaction_id": "T000-0000-0002",
+            "transaction_uuid": "U-00000002"
+        },
+        {
+            "purchase_iso8601_date_and_time": "2026-11-01T09:00:00Z",
+            "transaction_id": "T000-0000-0001",
+            "transaction_uuid": "U-00000001"
+        }
+    ]
+}

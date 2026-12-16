@@ -1,0 +1,8 @@
+{
+    "results": {
+        "time": [
+            {"iso8601_date_and_time": "2027-01-15T14:30:00Z", "time_desc": "2.30 PM"},
+            {"iso8601_date_and_time": "2027-01-15T19:30:00Z", "time_desc": "7.30 PM"}
+        ]
+    }
+}

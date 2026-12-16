@@ -18,6 +18,29 @@ class TestCancellationResult:
         assert len(cancellation_result.trolley.bundles[0].orders) == 1
         assert cancellation_result.must_also_cancel is None
 
+    def test_from_api_data_keeps_status_customer_and_user_details(self):
+        data = {
+            "transaction_status": "purchased",
+            "cancelled_item_numbers": [1],
+            "customer": {"first_name": "Fred", "last_name": "Bloggs"},
+            "reserve_user_details": {"user_id": "demo"},
+            "purchase_user_details": {"user_id": "demo"},
+        }
+
+        cancellation_result = CancellationResult.from_api_data(data)
+
+        assert cancellation_result.status.status == "purchased"
+        assert cancellation_result.status.customer.first_name == "Fred"
+        assert cancellation_result.status.reserve_user_details == {"user_id": "demo"}
+        assert cancellation_result.status.purchase_user_details == {"user_id": "demo"}
+
+    def test_from_api_data_without_status(self):
+        cancellation_result = CancellationResult.from_api_data(
+            {"cancelled_item_numbers": [1]}
+        )
+
+        assert cancellation_result.status is None
+
     def test_from_api_data_must_also_cancel(self):
         with open("test_data/must_also_cancel_cancellation.json") as file_handle:
             data = json.load(file_handle)
