@@ -41,3 +41,14 @@ class TestAgentReferenceTransaction:
         transaction = AgentReferenceTransaction(transaction_id="T000-0000-0002")
 
         assert repr(transaction) == "<AgentReferenceTransaction T000-0000-0002>"
+
+    def test_from_api_data_with_user_details(self):
+        data = {
+            "transaction_id": "T000-0000-0002",
+            "transaction_status": "purchased",
+            "purchase_user_details": {"user_id": "demo"},
+        }
+
+        transaction = AgentReferenceTransaction.from_api_data(data)
+
+        assert transaction.status.purchase_user_details == {"user_id": "demo"}

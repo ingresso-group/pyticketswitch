@@ -66,6 +66,11 @@ class Status(JSONMixin):
         pending_callout (:class:`Callout <pyticketswitch.callout.Callout>`):
             if the transaction is mid purchase then this will hold information
             about how to reenter the purchase process.
+        reserve_user_details (dict): details of the user that reserved the
+            transaction. Only present when requested with **add_user_details**.
+        purchase_user_details (dict): details of the user that purchased the
+            transaction. Only present when requested with **add_user_details**
+            and the transaction has been purchased.
     """
 
     def __init__(
@@ -89,6 +94,8 @@ class Status(JSONMixin):
         pending_callout: Callout | None = None,
         customer: Customer | None = None,
         purchase_result: PurchaseResult | None = None,
+        reserve_user_details: dict[str, Any] | None = None,
+        purchase_user_details: dict[str, Any] | None = None,
     ) -> None:
 
         self.status = status
@@ -110,6 +117,8 @@ class Status(JSONMixin):
         self.pending_callout = pending_callout
         self.customer = customer
         self.purchase_result = purchase_result
+        self.reserve_user_details = reserve_user_details
+        self.purchase_user_details = purchase_user_details
 
     @classmethod
     def from_api_data(cls: type[_StatusT], data: dict[str, Any]) -> _StatusT:
@@ -147,6 +156,8 @@ class Status(JSONMixin):
             "supports_billing_address": data.get("supports_billing_address"),
             "accepted_cards": accepted_cards,
             "customer": customer,
+            "reserve_user_details": data.get("reserve_user_details"),
+            "purchase_user_details": data.get("purchase_user_details"),
         }
 
         reserved_raw = data.get("reserve_iso8601_date_and_time")

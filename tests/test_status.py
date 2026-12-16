@@ -109,6 +109,24 @@ class TestStatus:
 
         assert status.pending_callout.code == "ext_test0"
 
+    def test_from_api_data_with_user_details(self):
+        data = {
+            "transaction_status": "purchased",
+            "reserve_user_details": {"user_id": "demo", "sub_user": "a"},
+            "purchase_user_details": {"user_id": "demo", "sub_user": "b"},
+        }
+
+        status = Status.from_api_data(data)
+
+        assert status.reserve_user_details == {"user_id": "demo", "sub_user": "a"}
+        assert status.purchase_user_details == {"user_id": "demo", "sub_user": "b"}
+
+    def test_from_api_data_without_user_details(self):
+        status = Status.from_api_data({"transaction_status": "reserved"})
+
+        assert status.reserve_user_details is None
+        assert status.purchase_user_details is None
+
     def test_from_api_data_raises_on_external_sale_page_raw(self):
         with pytest.raises(NotImplementedError):
             Status.from_api_data({"external_sale_page_raw": "foo"})
